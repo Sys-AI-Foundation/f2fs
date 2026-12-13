@@ -742,6 +742,8 @@ out:
 unlink_free_inode:
 	ret = __do_unlink(dir, inode, &dentry->d_name);
 	if (ret) {
+		f2fs_warn(sbi, "%s: failed to roll back symlink (ino=%llx, err=%d)",
+			  __func__, inode->i_ino, ret);
 		/* Give up and leave a broken symlink. */
 		d_instantiate_new(dentry, inode);
 		goto out;
