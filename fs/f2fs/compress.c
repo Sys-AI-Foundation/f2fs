@@ -1484,8 +1484,14 @@ static int f2fs_write_compressed_pages(struct compress_ctx *cc,
 		goto out_unlock_op;
 
 	for (i = 0; i < cc->cluster_size; i++) {
-		if (data_blkaddr(dn.inode, dn.node_entry,
-					dn.ofs_in_node + i) == NULL_ADDR)
+		block_t blkaddr = data_blkaddr(dn.inode, dn.node_entry,
+						dn.ofs_in_node + i);
+
+		if (blkaddr == NULL_ADDR)
+			goto out_put_dnode;
+		/* old blocks are invalidated below, don't trust the dnode */
+		if (__is_valid_data_blkaddr(blkaddr) &&
+		    !f2fs_is_valid_blkaddr(sbi, blkaddr, DATA_GENERIC_ENHANCE))
 			goto out_put_dnode;
 	}
 
