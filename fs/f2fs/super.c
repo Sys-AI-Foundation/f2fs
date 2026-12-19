@@ -3520,6 +3520,7 @@ int f2fs_do_quota_sync(struct super_block *sb, int type)
 {
 	struct f2fs_sb_info *sbi = F2FS_SB(sb);
 	struct quota_info *dqopt = sb_dqopt(sb);
+	bool lock_inode = !is_journalled_quota(sbi);
 	int cnt;
 	int ret = 0;
 
@@ -3536,7 +3537,7 @@ int f2fs_do_quota_sync(struct super_block *sb, int type)
 		if (!sb_has_quota_active(sb, cnt))
 			continue;
 
-		if (!f2fs_sb_has_quota_ino(sbi))
+		if (lock_inode)
 			inode_lock(dqopt->files[cnt]);
 
 		/*
@@ -3556,7 +3557,7 @@ int f2fs_do_quota_sync(struct super_block *sb, int type)
 		f2fs_up_read(&sbi->quota_sem);
 		f2fs_unlock_op(sbi, &lc);
 
-		if (!f2fs_sb_has_quota_ino(sbi))
+		if (lock_inode)
 			inode_unlock(dqopt->files[cnt]);
 
 		if (ret)
