@@ -5722,6 +5722,10 @@ static ssize_t f2fs_file_read_iter(struct kiocb *iocb, struct iov_iter *to)
 	if (!f2fs_is_compress_backend_ready(inode))
 		return -EOPNOTSUPP;
 
+	/* dio is not compatible w/ atomic file */
+	if ((iocb->ki_flags & IOCB_DIRECT) && f2fs_is_atomic_file(inode))
+		return iov_iter_count(to) ? -EOPNOTSUPP : 0;
+
 	if (trace_f2fs_dataread_start_enabled())
 		f2fs_trace_rw_file_path(iocb->ki_filp, iocb->ki_pos,
 					iov_iter_count(to), READ);
@@ -6155,14 +6159,14 @@ static ssize_t f2fs_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 
 	bufio_start_pos = iocb->ki_pos;
 
-	/* Determine whether we will do a direct write or a buffered write. */
-	dio = f2fs_should_use_dio(inode, iocb, from);
-
 	/* dio is not compatible w/ atomic write */
-	if (dio && f2fs_is_atomic_file(inode)) {
+	if ((iocb->ki_flags & IOCB_DIRECT) && f2fs_is_atomic_file(inode)) {
 		ret = -EOPNOTSUPP;
 		goto out_unlock;
 	}
+
+	/* Determine whether we will do a direct write or a buffered write. */
+	dio = f2fs_should_use_dio(inode, iocb, from);
 
 	/* Possibly preallocate the blocks for the write. */
 	target_size = iocb->ki_pos + iov_iter_count(from);
