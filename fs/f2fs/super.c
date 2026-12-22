@@ -4137,7 +4137,7 @@ static int sanity_check_raw_super(struct f2fs_sb_info *sbi,
 					struct folio *folio, pgoff_t index)
 {
 	block_t segment_count, segs_per_sec, secs_per_zone, segment_count_main;
-	block_t total_sections, blocks_per_seg;
+	block_t segment_count_nat, total_sections, blocks_per_seg;
 	struct f2fs_super_block *raw_super = F2FS_SUPER_BLOCK(sbi, folio, index);
 	size_t crc_offset = 0;
 	__u32 crc = 0;
@@ -4201,6 +4201,7 @@ static int sanity_check_raw_super(struct f2fs_sb_info *sbi,
 
 	segment_count = le32_to_cpu(raw_super->segment_count);
 	segment_count_main = le32_to_cpu(raw_super->segment_count_main);
+	segment_count_nat = le32_to_cpu(raw_super->segment_count_nat);
 	segs_per_sec = le32_to_cpu(raw_super->segs_per_sec);
 	secs_per_zone = le32_to_cpu(raw_super->secs_per_zone);
 	total_sections = le32_to_cpu(raw_super->section_count);
@@ -4211,6 +4212,12 @@ static int sanity_check_raw_super(struct f2fs_sb_info *sbi,
 	if (segment_count > F2FS_MAX_SEGMENT ||
 				segment_count < F2FS_MIN_SEGMENTS) {
 		f2fs_info(sbi, "Invalid segment count (%u)", segment_count);
+		return -EFSCORRUPTED;
+	}
+
+	if (segment_count_nat < 2) {
+		f2fs_info(sbi, "Invalid NAT segment count (%u)",
+			  segment_count_nat);
 		return -EFSCORRUPTED;
 	}
 
