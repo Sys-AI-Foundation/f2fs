@@ -2945,6 +2945,10 @@ int f2fs_recover_inode_cache(struct f2fs_sb_info *sbi,
 	struct f2fs_cached_block *ientry;
 	int err;
 
+	err = f2fs_check_nid_range(sbi, ino);
+	if (err)
+		return err;
+
 	err = f2fs_get_node_info(sbi, ino, &old_ni, false);
 	if (err)
 		return err;
