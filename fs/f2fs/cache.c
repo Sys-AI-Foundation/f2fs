@@ -623,13 +623,14 @@ static unsigned long f2fs_do_shrink_cache(struct f2fs_cached_block_list *cache,
 			continue;
 		}
 
+		/* Rotate busy entries too, to reach clean ones behind them */
 		if (f2fs_cache_test_dirty(entry) ||
 		    f2fs_cache_test_writeback(entry) ||
-		    f2fs_cache_test_locked(entry))
+		    f2fs_cache_test_locked(entry) ||
+		    f2fs_cache_refcount(entry) != 1) {
+			list_move_tail(&entry->list, &cache->lru_list);
 			continue;
-
-		if (f2fs_cache_refcount(entry) != 1)
-			continue;
+		}
 
 		list_move_tail(&entry->list, &dispose_list);
 	}
