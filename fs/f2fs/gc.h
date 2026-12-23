@@ -109,12 +109,12 @@ static inline block_t free_user_blocks(struct f2fs_sb_info *sbi)
 
 static inline block_t limit_invalid_user_blocks(block_t user_block_count)
 {
-	return (long)(user_block_count * LIMIT_INVALID_BLOCK) / 100;
+	return div_u64((u64)user_block_count * LIMIT_INVALID_BLOCK, 100);
 }
 
 static inline block_t limit_free_user_blocks(block_t reclaimable_user_blocks)
 {
-	return (long)(reclaimable_user_blocks * LIMIT_FREE_BLOCK) / 100;
+	return div_u64((u64)reclaimable_user_blocks * LIMIT_FREE_BLOCK, 100);
 }
 
 static inline void increase_sleep_time(struct f2fs_gc_kthread *gc_th,
