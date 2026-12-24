@@ -6371,6 +6371,9 @@ static int f2fs_swap_activate(struct swap_info_struct *sis, struct file *file,
 	if (!S_ISREG(inode->i_mode))
 		return -EINVAL;
 
+	if (f2fs_is_atomic_file(inode))
+		return -EINVAL;
+
 	if (f2fs_readonly(sbi->sb))
 		return -EROFS;
 
