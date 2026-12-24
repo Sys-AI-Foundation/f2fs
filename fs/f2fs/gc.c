@@ -1527,6 +1527,9 @@ static int move_data_block(struct inode *inode, block_t bidx,
 	fio.new_blkaddr = newaddr;
 	f2fs_submit_cache_write(&fio);
 
+	/* fsync() looks up the atomic file, not its COW inode */
+	f2fs_update_device_state(fio.sbi, mapping->host->i_ino, newaddr, 1);
+
 	f2fs_update_iostat(fio.sbi, NULL, FS_GC_DATA_IO,
 					F2FS_BLKSIZE(fio.sbi));
 
