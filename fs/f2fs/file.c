@@ -3620,6 +3620,16 @@ static int f2fs_move_file_range(struct file *file_in, loff_t pos_in,
 			!IS_ALIGNED(pos_out, F2FS_BLKSIZE(sbi)))
 		goto out_unlock;
 
+	ret = file_modified(file_in);
+	if (ret)
+		goto out_unlock;
+
+	if (file_out != file_in) {
+		ret = file_modified(file_out);
+		if (ret)
+			goto out_unlock;
+	}
+
 	ret = f2fs_convert_inline_inode(src);
 	if (ret)
 		goto out_unlock;
