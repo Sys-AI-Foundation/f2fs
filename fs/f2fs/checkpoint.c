@@ -36,6 +36,8 @@ static inline void get_lock_elapsed_time(struct f2fs_time_stat *ts)
 #ifdef CONFIG_TASK_DELAY_ACCT
 	if (current->delays)
 		ts->io_sleep_time = current->delays->blkio_delay;
+	else
+		ts->io_sleep_time = 0;
 #endif
 }
 
