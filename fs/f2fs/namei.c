@@ -461,8 +461,14 @@ static int f2fs_link(struct dentry *old_dentry, struct inode *dir,
 
 	if (IS_DIRSYNC(dir)) {
 		err = f2fs_sync_fs(sbi->sb, 1);
-		if (err)
+		if (err) {
+			if (inode_state_read_once(inode) & I_LINKABLE) {
+				spin_lock(&inode->i_lock);
+				inode_state_clear(inode, I_LINKABLE);
+				spin_unlock(&inode->i_lock);
+			}
 			return err;
+		}
 	}
 	return 0;
 out:
@@ -624,6 +630,26 @@ err_out:
 	return err;
 }
 
+/*
+ * The directory entry has been removed and only the dirsync checkpoint failed.
+ * The VFS takes the error to mean that nothing happened and skips S_DEAD,
+ * shrink_dcache_parent(), dont_mount(), detach_mounts() and d_delete(), so
+ * mark a removed directory S_DEAD and invalidate the dentry here.
+ */
+static void f2fs_drop_removed_dentry(struct dentry *dentry)
+{
+	struct inode *inode = d_inode(dentry);
+
+	if (!inode)
+		return;
+
+	/* don't allow new entries in a removed directory, as VFS does */
+	if (S_ISDIR(inode->i_mode))
+		inode->i_flags |= S_DEAD;
+	dont_mount(dentry);
+	d_invalidate(dentry);
+}
+
 static int f2fs_unlink(struct inode *dir, struct dentry *dentry)
 {
 	int err;
@@ -642,8 +668,11 @@ static int f2fs_unlink(struct inode *dir, struct dentry *dentry)
 	if (IS_ENABLED(CONFIG_UNICODE) && IS_CASEFOLDED(dir))
 		d_invalidate(dentry);
 
-	if (IS_DIRSYNC(dir))
+	if (IS_DIRSYNC(dir)) {
 		err = f2fs_sync_fs(F2FS_I_SB(dir)->sb, 1);
+		if (err)
+			f2fs_drop_removed_dentry(dentry);
+	}
 out:
 	trace_f2fs_unlink_exit(d_inode(dentry), err);
 	return err;
@@ -1154,8 +1183,11 @@ static int f2fs_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
 
 	if (IS_DIRSYNC(old_dir) || IS_DIRSYNC(new_dir)) {
 		err = f2fs_sync_fs(sbi->sb, 1);
-		if (err)
+		if (err) {
+			f2fs_drop_removed_dentry(new_dentry);
+			d_move(old_dentry, new_dentry);
 			return err;
+		}
 	}
 
 	f2fs_update_time(sbi, REQ_TIME);
@@ -1326,8 +1358,10 @@ static int f2fs_cross_rename(struct inode *old_dir, struct dentry *old_dentry,
 
 	if (IS_DIRSYNC(old_dir) || IS_DIRSYNC(new_dir)) {
 		err = f2fs_sync_fs(sbi->sb, 1);
-		if (err)
+		if (err) {
+			d_exchange(old_dentry, new_dentry);
 			return err;
+		}
 	}
 
 	f2fs_update_time(sbi, REQ_TIME);
