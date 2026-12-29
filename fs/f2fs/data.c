@@ -624,6 +624,21 @@ static blk_opf_t f2fs_io_flags(struct f2fs_io_info *fio)
 	return op_flags;
 }
 
+static void f2fs_set_bio_crypt_ctx(struct bio *bio, const struct inode *inode,
+				  pgoff_t first_idx,
+				  const struct f2fs_io_info *fio,
+				  gfp_t gfp_mask)
+{
+	/*
+	 * The f2fs garbage collector sets ->encrypted_page or ->is_cache
+	 * when it wants to read/write raw data without encryption.
+	 */
+	if (!fio || (!fio->encrypted_page && !fio->is_cache))
+		fscrypt_set_bio_crypt_ctx(bio, inode,
+				(loff_t)first_idx << inode->i_blkbits,
+				gfp_mask);
+}
+
 static struct bio *__bio_alloc(struct f2fs_io_info *fio, int npages)
 {
 	struct f2fs_sb_info *sbi = fio->sbi;
@@ -661,22 +676,11 @@ static struct bio *__bio_alloc(struct f2fs_io_info *fio, int npages)
 	if (fio->io_wbc)
 		wbc_init_bio(fio->io_wbc, bio);
 
+	if (fio->folio)
+		f2fs_set_bio_crypt_ctx(bio, fio_inode(fio),
+			fio->is_cache ? 0 : F2FS_FIO_LBLK(fio),
+			fio, GFP_NOIO);
 	return bio;
-}
-
-static void f2fs_set_bio_crypt_ctx(struct bio *bio, const struct inode *inode,
-				  pgoff_t first_idx,
-				  const struct f2fs_io_info *fio,
-				  gfp_t gfp_mask)
-{
-	/*
-	 * The f2fs garbage collector sets ->encrypted_page when it wants to
-	 * read/write raw data without encryption.
-	 */
-	if (!fio || (!fio->encrypted_page && !fio->is_cache))
-		fscrypt_set_bio_crypt_ctx(bio, inode,
-				(loff_t)first_idx << inode->i_blkbits,
-				gfp_mask);
 }
 
 static bool f2fs_crypt_mergeable_bio(struct bio *bio, const struct inode *inode,
@@ -684,10 +688,10 @@ static bool f2fs_crypt_mergeable_bio(struct bio *bio, const struct inode *inode,
 				     const struct f2fs_io_info *fio)
 {
 	/*
-	 * The f2fs garbage collector sets ->encrypted_page when it wants to
-	 * read/write raw data without encryption.
+	 * The f2fs garbage collector sets ->encrypted_page or ->is_cache
+	 * when it wants to read/write raw data without encryption.
 	 */
-	if (fio && fio->encrypted_page)
+	if (fio && (fio->encrypted_page || fio->is_cache))
 		return !bio_has_crypt_ctx(bio);
 
 	return fscrypt_mergeable_bio(bio, inode,
@@ -952,7 +956,6 @@ int f2fs_submit_page_bio(struct f2fs_io_info *fio)
 	struct folio *fio_folio = fio->folio;
 	struct folio *data_folio = fio->encrypted_page ?
 			page_folio(fio->encrypted_page) : fio_folio;
-	pgoff_t fio_lblk = F2FS_FIO_LBLK(fio);
 	size_t bio_offset;
 	size_t bio_len;
 
@@ -969,9 +972,6 @@ int f2fs_submit_page_bio(struct f2fs_io_info *fio)
 
 	/* Allocate a new bio */
 	bio = __bio_alloc(fio, 1);
-
-	f2fs_set_bio_crypt_ctx(bio, fio_folio->mapping->host,
-			fio_lblk, fio, GFP_NOIO);
 	bio_add_folio_nofail(bio, data_folio, bio_len, bio_offset);
 
 	if (!is_read_io(fio->op))
@@ -1025,15 +1025,21 @@ static bool io_type_is_mergeable(struct f2fs_bio_info *io,
 	return (io->fio.op_flags & mask) == (fio->op_flags & mask);
 }
 
-static bool io_is_mergeable(struct f2fs_sb_info *sbi, struct bio *bio,
+static bool io_is_mergeable(struct f2fs_sb_info *sbi,
 					struct f2fs_bio_info *io,
 					struct f2fs_io_info *fio,
 					block_t last_blkaddr,
 					block_t cur_blkaddr)
 {
-	if (!page_is_mergeable(sbi, bio, last_blkaddr, cur_blkaddr))
+	if (!page_is_mergeable(sbi, io->bio, last_blkaddr, cur_blkaddr))
 		return false;
-	return io_type_is_mergeable(io, fio);
+	if (!io_type_is_mergeable(io, fio))
+		return false;
+	if (fio->folio &&
+	    !f2fs_crypt_mergeable_bio(io->bio, fio_inode(fio),
+			fio->is_cache ? 0 : F2FS_FIO_LBLK(fio), fio))
+		return false;
+	return true;
 }
 
 static void add_bio_entry(struct f2fs_sb_info *sbi, struct bio *bio,
@@ -1093,8 +1099,7 @@ static int add_ipu_page(struct f2fs_io_info *fio, struct bio **bio,
 							    *fio->last_block,
 							    fio->new_blkaddr));
 			if (f2fs_crypt_mergeable_bio(*bio,
-					fio_folio->mapping->host,
-					fio_lblk, fio) &&
+					fio_inode(fio), fio_lblk, fio) &&
 			    bio_add_folio(*bio, folio, bio_len, bio_offset)) {
 				F2FS_BIO(*bio)->entry_cnt++;
 				ret = 0;
@@ -1251,7 +1256,6 @@ int f2fs_merge_page_bio(struct f2fs_io_info *fio)
 	struct folio *data_folio = fio->encrypted_page ?
 			page_folio(fio->encrypted_page) : fio->folio;
 	struct folio *folio = fio->folio;
-	pgoff_t fio_lblk = F2FS_FIO_LBLK(fio);
 	unsigned int fio_cnt = F2FS_FIO_BLKCNT(fio);
 	size_t bio_offset;
 	size_t bio_len;
@@ -1272,9 +1276,6 @@ int f2fs_merge_page_bio(struct f2fs_io_info *fio)
 alloc_new:
 	if (!bio) {
 		bio = __bio_alloc(fio, BIO_MAX_VECS);
-		f2fs_set_bio_crypt_ctx(bio, folio->mapping->host,
-				fio_lblk, fio, GFP_NOIO);
-
 		add_bio_entry(fio->sbi, bio, data_folio, bio_len,
 			     bio_offset, fio->temp);
 	} else {
@@ -1350,7 +1351,6 @@ void f2fs_submit_page_write(struct f2fs_io_info *fio)
 	struct folio *bio_folio;
 	struct f2fs_lock_context lc;
 	enum count_type type;
-	pgoff_t fio_lblk;
 	unsigned int fio_cnt;
 	size_t bio_offset;
 	size_t bio_len;
@@ -1386,24 +1386,18 @@ next:
 	/* set submitted = true as a return value */
 	fio->submitted = 1;
 
-	fio_lblk = F2FS_FIO_LBLK(fio);
 	fio_cnt = F2FS_FIO_BLKCNT(fio);
 
 	type = WB_DATA_TYPE(bio_folio, fio->compressed_page);
 	for (unsigned int i = 0; i < fio_cnt; i++)
 		inc_cache_count(sbi, type);
 
-	if (io->bio &&
-	    (!io_is_mergeable(sbi, io->bio, io, fio, io->last_block_in_bio,
-			      fio->new_blkaddr) ||
-	     !f2fs_crypt_mergeable_bio(io->bio, fio_inode(fio),
-				fio_lblk, fio)))
+	if (io->bio && !io_is_mergeable(sbi, io, fio, io->last_block_in_bio,
+					fio->new_blkaddr))
 		__submit_merged_bio(io);
 alloc_new:
 	if (io->bio == NULL) {
 		io->bio = __bio_alloc(fio, BIO_MAX_VECS);
-		f2fs_set_bio_crypt_ctx(io->bio, fio_inode(fio),
-				fio_lblk, fio, GFP_NOIO);
 		io->fio = *fio;
 	}
 
@@ -1507,9 +1501,8 @@ next:
 	fio->submitted = 1;
 	inc_cache_count(sbi, F2FS_WB_CP_DATA);
 
-	if (io->bio &&
-	    (!io_is_mergeable(sbi, io->bio, io, fio, io->last_block_in_bio,
-			      fio->new_blkaddr)))
+	if (io->bio && !io_is_mergeable(sbi, io, fio, io->last_block_in_bio,
+					fio->new_blkaddr))
 		__submit_merged_bio(io);
 alloc_new:
 	if (io->bio == NULL) {
