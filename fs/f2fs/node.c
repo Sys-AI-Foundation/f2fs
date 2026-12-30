@@ -2907,6 +2907,9 @@ int f2fs_recover_xattr_data(struct inode *inode, struct f2fs_cached_block *entry
 	f2fs_invalidate_blocks(sbi, ni.blk_addr, 1);
 	dec_valid_node_count(sbi, inode, false);
 	set_node_addr(sbi, &ni, NULL_ADDR, false);
+	/* drop the cached xattr node, which may be dirty */
+	f2fs_truncate_node_caches(sbi, prev_xnid, 1);
+	f2fs_i_xnid_write(inode, 0);
 
 recover_xnid:
 	/* 2: update xattr nid in inode */
