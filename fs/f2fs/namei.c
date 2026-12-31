@@ -1023,6 +1023,20 @@ static int f2fs_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
 			F2FS_I(old_inode)->i_projid)))
 		return -EXDEV;
 
+	err = f2fs_dquot_initialize(old_dir);
+	if (err)
+		return err;
+
+	err = f2fs_dquot_initialize(new_dir);
+	if (err)
+		return err;
+
+	if (new_inode) {
+		err = f2fs_dquot_initialize(new_inode);
+		if (err)
+			return err;
+	}
+
 	/*
 	 * If new_inode is null, the below renaming flow will
 	 * add a link in old_dir which can convert inline_dir.
@@ -1049,20 +1063,6 @@ static int f2fs_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
 		f2fs_free_filename(&fname);
 		if (err)
 			return err;
-	}
-
-	err = f2fs_dquot_initialize(old_dir);
-	if (err)
-		goto out;
-
-	err = f2fs_dquot_initialize(new_dir);
-	if (err)
-		goto out;
-
-	if (new_inode) {
-		err = f2fs_dquot_initialize(new_inode);
-		if (err)
-			goto out;
 	}
 
 	err = -ENOENT;
